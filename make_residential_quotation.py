@@ -18,7 +18,7 @@ OUT_DIR = HERE / "output"
 DEFAULT_WP = 720          # panel rating (Wp) used in the template
 UNITS_PER_KW_DAY = 4      # template: 10.08 kW -> 40.32 units/day
 LIFE_YEARS = 30           # template: savings over 30 years
-INVERTER_SIZES = [3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50]  # kW
+INVERTER_SIZES = [2,3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50]  # kW
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
