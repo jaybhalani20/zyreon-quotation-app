@@ -1,6 +1,5 @@
 import subprocess
 from datetime import date
-from pathlib import Path
 import streamlit as st
 
 from make_residential_quotation import (
@@ -45,13 +44,24 @@ auto_inv = inverter_for(kw)
 inv_options = sorted(set(INVERTER_SIZES + [auto_inv]))
 inv = st.selectbox("Inverter Size (kW)", inv_options, index=inv_options.index(auto_inv))
 
+cable_choice = st.radio("AC & DC Cable Brand", ["Havells", "Polycab", "Both"], index=2, horizontal=True)
+cable_map = {
+    "Havells": "HAVELLS",
+    "Polycab": "POLYCAB",
+    "Both": "HAVELLS Or POLYCAB",
+}
+cable_make = cable_map[cable_choice]
+
 # --- Pricing & Subsidy ---
 st.subheader("Pricing & Subsidy")
 col7, col8 = st.columns(2)
 with col7:
-    rate = st.number_input("Rate / Watt (₹ incl. GST)", min_value=1.0, value=58.0, step=0.5)
+    total_price = st.number_input("Final Project Price (₹ incl. GST)", min_value=1000, value=120000, step=1000)
 with col8:
-    tariff = st.number_input("Electricity Cost (₹/unit)", min_value=1.0, value=8.5, step=0.5)
+    calc_rate = total_price / (panels * panel_wp)
+    st.metric("Calculated Rate / Wp", f"₹ {calc_rate:.2f}")
+
+tariff = st.number_input("Electricity Cost (₹/unit)", min_value=1.0, value=8.5, step=0.5)
 
 mode_label = st.radio("Meter Type", ["Common Meter", "Individual Meter"], horizontal=True)
 mode = "individual" if mode_label == "Individual Meter" else "common"
@@ -74,12 +84,13 @@ if st.button("Generate Quotation", type="primary", use_container_width=True):
             panels=int(panels),
             panel_wp=int(panel_wp),
             make=make.strip() or "Avaada",
-            rate=float(rate),
             tariff=float(tariff),
             mode=mode,
             inverter=int(inv),
             tech=tech,
             category=category,
+            total_price=float(total_price),
+            cable_make=cable_make,
         )
 
         st.success(summary)

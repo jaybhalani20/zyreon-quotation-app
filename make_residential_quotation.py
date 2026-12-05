@@ -11,14 +11,14 @@ from pathlib import Path
 from docx import Document
 
 HERE = Path(__file__).parent
-_found = sorted(HERE.glob("SUMAN*.docx"))          # finds the template whatever its exact name
+_found = sorted(HERE.glob("SUMAN*.docx"))
 TEMPLATE = _found[0] if _found else HERE / "SUMAN AWAS (50.84)KW.docx"
 OUT_DIR = HERE / "output"
 
-DEFAULT_WP = 720          # panel rating (Wp) used in the template
-UNITS_PER_KW_DAY = 4      # template: 10.08 kW -> 40.32 units/day
-LIFE_YEARS = 30           # template: savings over 30 years
-INVERTER_SIZES = [2,3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50]  # kW
+DEFAULT_WP = 720
+UNITS_PER_KW_DAY = 4
+LIFE_YEARS = 30
+INVERTER_SIZES = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50]  # kW
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -88,20 +88,18 @@ def para_text(p):
 
 # ------------------------------------------------------------------ the maths
 def inverter_for(kw):
-    """Smallest standard inverter that is at least 90% of the DC size (10.08 kWp -> 10 kW)."""
+    """Smallest standard inverter that is at least 90% of the DC size."""
     return next((s for s in INVERTER_SIZES if s >= 0.9 * kw), INVERTER_SIZES[-1])
 
 
 def subsidy_for(kw, mode, category=None):
     if mode == "individual":
-        # Existing PM Surya Ghar subsidy calculation
         base = round(min(
             30000 * min(kw, 2) +
             18000 * max(0, min(kw, 3) - 2),
             78000
         ))
     else:
-        # Existing common meter subsidy
         base = round(18000 * kw)
 
     # Additional Gujarat state subsidy for systems <= 2.18 kW
@@ -115,11 +113,19 @@ def subsidy_for(kw, mode, category=None):
 
 
 def build(client, address, date_str, panels, panel_wp=720, make="AVAADA", rate=58.0,
-          tariff=8.5, mode="common", inverter=None, tech=None, category=None):
-    tech = tech or ("MONO" if panel_wp < 600 else "TOPCON")   # below 600 Wp = MONO, 600 Wp and above = TOPCON
+          tariff=8.5, mode="common", inverter=None, tech=None, category=None,
+          total_price=None, cable_make="HAVELLS Or POLYCAB"):
+    tech = tech or ("MONO" if panel_wp < 600 else "TOPCON")
     kw = panels * panel_wp / 1000
     inv = inverter or inverter_for(kw)
-    total = round(rate * panels * panel_wp)
+
+    # Calculate per-Wp rate from final price if provided
+    if total_price is not None:
+        total = round(total_price)
+        rate = total / (panels * panel_wp)
+    else:
+        total = round(rate * panels * panel_wp)
+
     subsidy = subsidy_for(kw, mode, category)
     net = total - subsidy
     daily = kw * UNITS_PER_KW_DAY
@@ -130,7 +136,7 @@ def build(client, address, date_str, panels, panel_wp=720, make="AVAADA", rate=5
     roi = (life - net) / net * 100
 
     kw_s = num(kw, 2)
-    exact = {  # table cells whose whole text is replaced (old value from the template)
+    exact = {
         "58.00": f"{rate:.2f}",
         "14": str(panels),
         "40.32": num(daily, 2),
@@ -141,7 +147,7 @@ def build(client, address, date_str, panels, panel_wp=720, make="AVAADA", rate=5
         "37,52,784/-": f"{inr(life)}/-",
         "830.75 %": f"{roi:.2f} %",
     }
-    subs = [  # text replaced wherever it occurs
+    subs = [
         ("SUMAN ANAND H TOWER", client),
         ("10/10/26", date_str),
         ("10.08", kw_s),
@@ -171,6 +177,8 @@ def build(client, address, date_str, panels, panel_wp=720, make="AVAADA", rate=5
         else:
             for old, new in subs:
                 edits += [(m.start(), m.end(), new) for m in re.finditer(re.escape(old), text)]
+            if cable_make != "HAVELLS Or POLYCAB":
+                edits += [(m.start(), m.end(), cable_make) for m in re.finditer(r"HAVELLS\s+Or\s+POLYCAB", text, re.IGNORECASE)]
             if text.startswith("Address"):
                 edits.append((text.rfind("Surat"), text.rfind("Surat") + 5, address))
             if text.startswith("In Words:"):
@@ -184,10 +192,10 @@ def build(client, address, date_str, panels, panel_wp=720, make="AVAADA", rate=5
     OUT_DIR.mkdir(exist_ok=True)
     doc.save(out)
 
-    # sanity check: old template values must not survive (unless the new value is the same)
     left = [o for o, n in subs if o != n and o in "\n".join(para_text(p) for p in Document(out).element.body.iter(W + "p"))]
-    summary = (f"{kw_s} kWp | {panels} x {panel_wp} Wp {make.upper()} {tech} Bi-Facial | inverter {inv} kW | total Rs {inr(total)} | "
-               f"subsidy Rs {inr(subsidy)} | net Rs {inr(net)} | payback {payback:.2f} yrs | ROI {roi:.2f} %")
+    summary = (f"{kw_s} kWp | {panels} x {panel_wp} Wp {make.upper()} {tech} Bi-Facial | inverter {inv} kW | "
+               f"rate Rs {rate:.2f}/Wp | total Rs {inr(total)} | subsidy Rs {inr(subsidy)} | net Rs {inr(net)} | "
+               f"payback {payback:.2f} yrs | ROI {roi:.2f} %")
     return out, summary, left
 
 
@@ -215,8 +223,10 @@ def main():
     auto = 1 if panel_wp < 600 else 2
     tech = "MONO" if ask("Panel type: 1 = MONO Bi-Facial (below 600 Wp), 2 = TOPCON Bi-Facial (600 Wp and above)", auto, int) == 1 else "TOPCON"
     inv = ask("Inverter size in kW", inverter_for(kw), int)
-    rate = ask("Rate per Watt (Rs, incl. GST)", 58.0, float)
+    total_price = ask("Final Project Price (Rs, incl. GST)", round(58.0 * panels * panel_wp), float)
     tariff = ask("Electricity cost (Rs/unit)", 8.5, float)
+    c_opt = ask("AC/DC Cable Brand: 1 = Havells, 2 = Polycab, 3 = Both", 3, int)
+    cable_make = {1: "HAVELLS", 2: "POLYCAB", 3: "HAVELLS Or POLYCAB"}.get(c_opt, "HAVELLS Or POLYCAB")
     while True:
         m = ask("Meter type - common meter or individual meter? (c/i)", cast=lambda x: x.lower()[0])
         if m in "ci":
@@ -224,14 +234,9 @@ def main():
     mode = "individual" if m == "i" else "common"
 
     category = None
-
     if kw <= 2.18:
         while True:
-            c = ask(
-                "Client category - General/OBC (G) or SC/ST (S)",
-                cast=lambda x: x.strip().lower()
-            )
-    
+            c = ask("Client category - General/OBC (G) or SC/ST (S)", cast=lambda x: x.strip().lower())
             if c in ("g", "general", "obc"):
                 category = "general"
                 break
@@ -240,16 +245,17 @@ def main():
                 break
             else:
                 print("Please enter G for General/OBC or S for SC/ST.")
-    
+
     out, summary, left = build(
-    client, address, date_str, panels, panel_wp,
-    make, rate, tariff, mode, inv, tech, category
-)
+        client, address, date_str, panels, panel_wp,
+        make, tariff=tariff, mode=mode, inverter=inv, tech=tech,
+        category=category, total_price=total_price, cable_make=cable_make
+    )
     print("\n" + summary)
     print("Word:", out)
     if left:
         print("WARNING - old template values still present:", left)
-    try:  # optional PDF (needs MS Word installed + python -m pip install docx2pdf)
+    try:
         from docx2pdf import convert
         convert(str(out), str(out.with_suffix(".pdf")))
         print("PDF :", out.with_suffix(".pdf"))
